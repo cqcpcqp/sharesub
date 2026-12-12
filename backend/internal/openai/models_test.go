@@ -4,6 +4,7 @@ import "testing"
 
 func TestCodexModelsIncludeCurrentTextModels(t *testing.T) {
 	want := map[string]bool{
+		"gpt-6.3-astra": false,
 		"gpt-6.2-astra": false,
 		"gpt-6.2-sol":   false,
 		"gpt-6-astra":   false,

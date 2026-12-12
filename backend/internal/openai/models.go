@@ -12,6 +12,7 @@ type Model struct {
 
 // CodexModels is the OpenAI-compatible model subset exposed by ShareSub.
 var CodexModels = []Model{
+	{ID: "gpt-6.3-astra", Object: "model", Created: 0, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.3 Astra"},
 	{ID: "gpt-6.2-astra", Object: "model", Created: 0, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Astra"},
 	{ID: "gpt-6.2-sol", Object: "model", Created: 0, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6.2 Sol"},
 	{ID: "gpt-6-astra", Object: "model", Created: 0, OwnedBy: "openai", Type: "model", DisplayName: "GPT-6 Astra"},

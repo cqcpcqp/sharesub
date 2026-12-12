@@ -18,6 +18,7 @@ ShareSub 复用 sub2api 已验证的 OpenAI Codex 协议行为，但产品边界
 | 独立联网检索 | 支持三个入口的 `/alpha/search`，按 SearchClient JSON 协议转发到 ChatGPT Codex alpha search 上游 |
 | 模型列表 | 普通请求返回支持配置的模型；Codex `client_version` 请求通过所选 OAuth 账号透传实时 manifest 与 ETag |
 | GPT-6 Astra | 静态模型列表提供官方 ID `gpt-6-astra`；Responses 请求按官方兼容规则移除不支持的采样/logprobs 参数，并将 `none`、`minimal` reasoning effort 规范为 `low` |
+| GPT-6.3 Astra | 静态列表提供 `gpt-6.3-astra`；复用 Responses、compact 和 WebSocket 转发，独立定价；推理参数按现有通用行为透传 |
 | GPT-6.2 Sol / Astra | 静态列表提供 `gpt-6.2-sol`、`gpt-6.2-astra`；Responses、compact 和 WebSocket 保留 `low`、`medium`、`high`、`xhigh`、`max`，拒绝 `none`、`minimal`；独立计价并保留旧模型 |
 | GPT-6.1 Sol | 静态模型列表提供官方 ID `gpt-6.1-sol`；Responses、compact 和 WebSocket 拒绝不支持的 `none`、`minimal` reasoning effort，并按模型定价单独计费 |
 | Images API | 支持 `/v1/images/generations`、`/v1/images/edits` 及无 `/v1` 别名；OAuth 请求转换为 hosted `image_generation` 工具 |
@@ -61,3 +62,9 @@ ShareSub 复用 sub2api 已验证的 OpenAI Codex 协议行为，但产品边界
 依据 2026-11-18 用户提供的官方模型页截图（[Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)、[Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra)），Standard 每百万 token 的输入、缓存读取、缓存写入、输出价格分别为：Sol $2 / $0.10 / $2.50 / $10，Astra $8 / $0.40 / $10 / $40。输入超过 272,000 tokens 时，整次请求的输入与缓存价格乘 2，输出价格乘 1.5。
 
 缓存写入使用官方 30 分钟保留价格。官方另有 12 小时写入价格（Sol $5、Astra $20），当前 Codex 转发会移除 `prompt_cache_retention`，现有 usage/定价结构不区分写入保留时长，未新增 12 小时缓存写入档位。Fast/Flex 沿用项目现有全局倍率策略。模型上下文窗口为 1,050,000 tokens，最大输入 922,000、最大输出 128,000。
+
+## GPT-6.3 Astra 定价依据
+
+依据 2026-12-12 用户提供的[官方模型页](https://developers.openai.com/api/docs/models/gpt-6.3-astra)截图，Standard 每百万 token 的输入、缓存读取、30 分钟缓存写入、输出价格为 $8 / $0.40 / $10 / $40。输入超过 272,000 tokens 时整次请求按 $16 / $0.80 / $20 / $60 计价；Fast 费用为相同上下文 Standard 的两倍，计费继续使用现有可配置全局倍率。
+
+12 小时缓存写入为短上下文 $20、长上下文 $40；现有 Codex 转发移除 `prompt_cache_retention`，本次延续 30 分钟档，未新增保留时长档位。截图说明不支持超快模式，但本次未将其映射为未经确认的 API 字段，也未将批处理折扣解释为 Flex 价格；Flex 继续使用既有全局策略。截图未包含完整推理档位、上下文上限和音频价格，本次未新增相关参数限制、容量元数据或音频专用计费。

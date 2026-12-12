@@ -5002,6 +5002,17 @@
     "supports_web_search": true,
     "supports_xhigh_reasoning_effort": true
   },
+  "gpt-6.3-astra": {
+    "input_cost_per_token": 8e-06,
+    "output_cost_per_token": 4e-05,
+    "cache_read_input_token_cost": 4e-07,
+    "cache_creation_input_token_cost": 1e-05,
+    "long_context_input_token_threshold": 272000,
+    "long_context_input_cost_multiplier": 2.0,
+    "long_context_output_cost_multiplier": 1.5,
+    "litellm_provider": "openai",
+    "mode": "responses"
+  },
   "gpt-6.2-sol": {
     "input_cost_per_token": 2e-06,
     "output_cost_per_token": 1e-05,
