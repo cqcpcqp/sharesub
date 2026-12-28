@@ -19,6 +19,11 @@ func TestCodexModelsIncludeCurrentTextModels(t *testing.T) {
 		"gpt-image-1":   false,
 		"gpt-image-1.5": false,
 		"gpt-image-2":   false,
+
+		"gpt-image-2.5-flare":    false,
+		"gpt-image-2.5-sunburst": false,
+		"gpt-image-2.6-flare":    false,
+		"gpt-image-2.6-sunburst": false,
 	}
 	for _, model := range CodexModels {
 		if _, ok := want[model.ID]; ok {

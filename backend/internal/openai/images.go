@@ -22,8 +22,7 @@ const (
 	maxImageUploadBytes       = 20 << 20
 )
 
-// ImagesRequest is the validated OpenAI Images request metadata needed while
-// converting the ChatGPT Responses stream back to the Images API shape.
+// ImagesRequest holds the validated fields shared by both Images transports.
 type ImagesRequest struct {
 	Endpoint       string
 	Model          string
@@ -41,6 +40,20 @@ type ImagesRequest struct {
 	PartialImages  *int
 	InputImages    []string
 	MaskImage      string
+	MarkupImage    string
+	Complexity     string
+	InputFidelity  string
+
+	FrameCount      *int
+	FrameDurationMS *int
+	SVG             *imageSVGOptions
+}
+
+type imageSVGOptions struct {
+	Model     string `json:"model"`
+	Reasoning *struct {
+		Effort string `json:"effort,omitempty"`
+	} `json:"reasoning,omitempty"`
 }
 
 func (r ImagesRequest) IsEdit() bool { return r.Endpoint == imagesEditsEndpoint }
@@ -49,8 +62,8 @@ func (r ImagesRequest) sessionSeed() string {
 	return strings.Join([]string{"openai-images", r.Endpoint, r.Model, r.Size, r.Prompt}, "|")
 }
 
-// PrepareImagesRequest validates an Images request and converts it to the
-// hosted image_generation tool request accepted by the ChatGPT Responses API.
+// PrepareImagesRequest builds either a native Codex Images request or a
+// hosted image_generation tool call for the existing models.
 func PrepareImagesRequest(body []byte, contentType, path string) ([]byte, ImagesRequest, RequestBilling, error) {
 	request := ImagesRequest{Endpoint: normalizeImagesEndpoint(path), N: 1}
 	if request.Endpoint == "" {
@@ -75,10 +88,15 @@ func PrepareImagesRequest(body []byte, contentType, path string) ([]byte, Images
 	if request.Prompt == "" {
 		return nil, ImagesRequest{}, RequestBilling{}, fmt.Errorf("prompt is required")
 	}
-	if request.IsEdit() && len(request.InputImages) == 0 {
+	if (request.IsEdit() || request.MaskImage != "" || request.MarkupImage != "") && len(request.InputImages) == 0 {
 		return nil, ImagesRequest{}, RequestBilling{}, fmt.Errorf("image input is required")
 	}
-	forward, err := buildImagesResponsesRequest(request)
+	var forward []byte
+	if usesNativeImages(request.Model) {
+		forward, err = buildNativeImagesRequest(request)
+	} else {
+		forward, err = buildImagesResponsesRequest(request)
+	}
 	if err != nil {
 		return nil, ImagesRequest{}, RequestBilling{}, err
 	}
@@ -120,6 +138,9 @@ func parseMultipartImagesRequest(body []byte, boundary string, request *ImagesRe
 		}
 		name := part.FormName()
 		if part.FileName() != "" {
+			if len(data) == 0 {
+				return fmt.Errorf("multipart file %q is empty", name)
+			}
 			contentType := strings.TrimSpace(part.Header.Get("Content-Type"))
 			if contentType == "" {
 				contentType = http.DetectContentType(data)
@@ -130,6 +151,8 @@ func parseMultipartImagesRequest(body []byte, boundary string, request *ImagesRe
 				request.InputImages = append(request.InputImages, dataURL)
 			case name == "mask":
 				request.MaskImage = dataURL
+			case name == "markup":
+				request.MarkupImage = dataURL
 			}
 			continue
 		}
@@ -157,6 +180,24 @@ func parseMultipartImagesRequest(body []byte, boundary string, request *ImagesRe
 			request.ResponseFormat = strings.ToLower(value)
 		case "quality":
 			request.Quality = value
+		case "complexity":
+			request.Complexity = value
+		case "input_fidelity":
+			request.InputFidelity = value
+		case "frame_count", "frame_duration_ms":
+			parsed, err := strconv.Atoi(value)
+			if err != nil {
+				return fmt.Errorf("invalid %s field value", name)
+			}
+			if name == "frame_count" {
+				request.FrameCount = &parsed
+			} else {
+				request.FrameDurationMS = &parsed
+			}
+		case "svg":
+			if err := json.Unmarshal(data, &request.SVG); err != nil {
+				return fmt.Errorf("invalid svg field: %w", err)
+			}
 		case "background":
 			request.Background = value
 		case "output_format":
@@ -182,33 +223,44 @@ func parseMultipartImagesRequest(body []byte, boundary string, request *ImagesRe
 	return nil
 }
 
+func (request ImagesRequest) imageOptions() map[string]any {
+	options := map[string]any{"model": request.Model}
+	if request.N > 1 {
+		options["n"] = request.N
+	}
+	for key, value := range map[string]string{
+		"size": request.Size, "quality": request.Quality, "background": request.Background,
+		"output_format": request.OutputFormat, "moderation": request.Moderation, "style": request.Style,
+		"complexity": request.Complexity,
+	} {
+		if value != "" {
+			options[key] = value
+		}
+	}
+	if request.Compression != nil {
+		options["output_compression"] = *request.Compression
+	}
+	if request.PartialImages != nil {
+		options["partial_images"] = *request.PartialImages
+	}
+	return options
+}
+
 func buildImagesResponsesRequest(request ImagesRequest) ([]byte, error) {
+	if request.MarkupImage != "" || request.SVG != nil || request.FrameCount != nil || request.FrameDurationMS != nil {
+		return nil, fmt.Errorf("markup, svg and GIF frame options require a native Images model")
+	}
 	content := []map[string]any{{"type": "input_text", "text": request.Prompt}}
 	for _, imageURL := range request.InputImages {
 		content = append(content, map[string]any{"type": "input_image", "image_url": imageURL})
 	}
 	action := "generate"
-	if request.IsEdit() {
+	if request.IsEdit() || len(request.InputImages) > 0 {
 		action = "edit"
 	}
-	tool := map[string]any{"type": "image_generation", "action": action, "model": request.Model}
-	if request.N > 1 {
-		tool["n"] = request.N
-	}
-	for key, value := range map[string]string{
-		"size": request.Size, "quality": request.Quality, "background": request.Background,
-		"output_format": request.OutputFormat, "moderation": request.Moderation, "style": request.Style,
-	} {
-		if value != "" {
-			tool[key] = value
-		}
-	}
-	if request.Compression != nil {
-		tool["output_compression"] = *request.Compression
-	}
-	if request.PartialImages != nil {
-		tool["partial_images"] = *request.PartialImages
-	}
+	tool := request.imageOptions()
+	tool["type"] = "image_generation"
+	tool["action"] = action
 	if request.MaskImage != "" {
 		tool["input_image_mask"] = map[string]string{"image_url": request.MaskImage}
 	}
@@ -270,11 +322,13 @@ type imagesTerminalEvent struct {
 	PartialImageIndex int64  `json:"partial_image_index"`
 }
 
-// CopyImagesResponse converts the fixed ChatGPT Responses event schema to the
-// OpenAI Images response schema while collecting the same gateway metrics.
+// CopyImagesResponse returns OpenAI Images JSON or SSE and collects gateway metrics.
 func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt time.Time, request ImagesRequest) (ProxyMetrics, error) {
 	if src.StatusCode < 200 || src.StatusCode >= 300 {
 		return CopyResponseForRequest(dst, src, startedAt, request.Stream)
+	}
+	if usesNativeImages(request.Model) {
+		return copyNativeImagesResponse(dst, src, startedAt, request)
 	}
 	reader := bufio.NewReader(src.Body)
 	var terminal terminalResponse
@@ -567,6 +621,10 @@ func imageMIMEType(format string) string {
 		return "image/jpeg"
 	case "webp":
 		return "image/webp"
+	case "gif":
+		return "image/gif"
+	case "svg":
+		return "image/svg+xml"
 	default:
 		return "image/png"
 	}

@@ -21,9 +21,9 @@ ShareSub 复用 sub2api 已验证的 OpenAI Codex 协议行为，但产品边界
 | GPT-6.3 Astra | 静态列表提供 `gpt-6.3-astra`；复用 Responses、compact 和 WebSocket 转发，独立定价；推理参数按现有通用行为透传 |
 | GPT-6.2 Sol / Astra | 静态列表提供 `gpt-6.2-sol`、`gpt-6.2-astra`；Responses、compact 和 WebSocket 保留 `low`、`medium`、`high`、`xhigh`、`max`，拒绝 `none`、`minimal`；独立计价并保留旧模型 |
 | GPT-6.1 Sol | 静态模型列表提供官方 ID `gpt-6.1-sol`；Responses、compact 和 WebSocket 拒绝不支持的 `none`、`minimal` reasoning effort，并按模型定价单独计费 |
-| Images API | 支持 `/v1/images/generations`、`/v1/images/edits` 及无 `/v1` 别名；OAuth 请求转换为 hosted `image_generation` 工具 |
-| 图片输入输出 | 生成支持 JSON；编辑支持 JSON 图片 URL、multipart 图片与 mask；响应支持 JSON 和 Images SSE |
-| 图片模型 | `/v1/models` 返回 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2` |
+| Images API | `/v1/images/generations`、`/v1/images/edits` 及无 `/v1` 别名。GPT Image 2.5 和 2.6 的下列型号直接调用 Codex Images，保留请求的模型，不切换到 Responses。原有三个模型继续使用 `image_generation` 工具 |
+| 图片输入输出 | 生成和编辑支持 JSON 图片 URL、multipart 文件和 `mask`。原生接口还支持 `markup`、GIF 帧参数和 SVG 选项。客户端可请求 JSON 或 Images SSE |
+| 图片模型 | 不带 `client_version` 的 `/v1/models` 返回 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2`（默认）、`gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare` 和 `gpt-image-2.6-sunburst` |
 | 路径兼容 | 支持 `/v1/models`、`/models`、`/backend-api/codex/models`，三个 Responses/compact、Alpha Search 前缀和 Images 前缀；三个非 compact Responses 路径同时接受 WebSocket Upgrade |
 | OAuth 请求规范化 | 删除 ChatGPT 内部 API 不支持的顶层字段与采样参数，规范字符串/对象 `input` 为数组，强制 `store=false`；携带 reasoning 时请求加密推理上下文，compact 只保留其协议字段 |
 | 会话隔离 | `session_id`、`conversation_id` 和 `prompt_cache_key` 按 ShareSub API Key 隔离 |

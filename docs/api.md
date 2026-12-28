@@ -288,6 +288,27 @@ Responses 与图片端点的请求体上限为 256 MiB；纯文本 Alpha Search 
 
 固定分配模式分别计算成员在账号 5 小时和 7 天窗口内的估算用量：`max(账号当前已用额度 - 本次 Plan–账号绑定的当前窗口基线, 0) × 成员同期请求费用 ÷ 全部成员同期请求费用`。同期请求费用只统计当前绑定代次和对应额度窗口内的 `estimated_cost_micros`。候选成员份额为 0，或任一窗口的估算用量达到个人份额后不可用；共享模式不限制个人用量，但账号任一有效窗口达到 100% 后不可用。所有候选都不可用时返回 `429 quota_exhausted`；没有有效路由时返回 `503 no_route_available`。只有完整额度响应头会更新额度快照；额度头缺失不会篡改或拦截上游成功响应。指标记录状态码、TTFT、总耗时、终止事件中的 Input/Output/Cached/Image Token、图片数量与关联成员，不记录请求或响应内容。图片按 sub2api 默认档位计费：1K、2K、4K 每张分别为 134000、201000、268000 micro-USD，优先采用上游输出尺寸，尺寸缺失时按 2K。
 
+### 图片生成与编辑
+
+不指定 `model` 时使用 `gpt-image-2`。要调用 GPT Image 2.6，请在 `POST /v1/images/generations` 中传入完整模型名。例如，以下 JSON 请求使用 Flare 生成一张图片。
+
+```json
+{
+  "model": "gpt-image-2.6-flare",
+  "prompt": "画一张雨后山谷的水彩插画",
+  "size": "1024x1024",
+  "quality": "high",
+  "complexity": "medium"
+}
+```
+
+原生图片模型还包括 `gpt-image-2.6-sunburst`、`gpt-image-2.5-flare` 和 `gpt-image-2.5-sunburst`。可用性取决于 Plan 绑定的上游账号。`image2.6` 不是有效的模型名。
+
+- `/v1/images/generations` 可带参考图。`/v1/images/edits` 必须提供原图。JSON 使用 `"images": [{"image_url": "https://example.org/input.png"}]`，也可以传 data URL。`mask` 和 `markup` 各使用一个 `{"image_url": "..."}` 对象，需要同时提供原图。
+- multipart 请求可用 `image` 或重复的 `image[]` 上传原图，`mask` 和 `markup` 使用同名文件字段。单个字段上限为 20 MiB。
+- 原生图片请求支持 `input_fidelity` 和 `markup`。GIF 可指定 `frame_count`、`frame_duration_ms`，SVG 可指定 `svg.model` 和 `svg.reasoning.effort`。
+- 默认返回 JSON，图片位于 `data[].b64_json`。`response_format: "url"` 返回内联 data URL。`stream: true` 返回 SSE，生成和编辑的完成事件分别为 `image_generation.completed` 和 `image_edit.completed`。
+
 ## 常见错误码
 
 | HTTP 状态 | 错误码 | 含义 |

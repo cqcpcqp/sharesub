@@ -22,7 +22,8 @@ import (
 )
 
 const (
-	codexResponsesURL        = "https://chatgpt.com/backend-api/codex/responses"
+	codexBaseURL             = "https://chatgpt.com/backend-api/codex"
+	codexResponsesURL        = codexBaseURL + "/responses"
 	codexCompactURL          = codexResponsesURL + "/compact"
 	codexModelsURL           = "https://chatgpt.com/backend-api/codex/models"
 	maxBufferedResponseBytes = 64 << 20
@@ -428,7 +429,9 @@ type CodexFingerprintContext struct {
 
 func (g *Gateway) Forward(ctx context.Context, inbound *http.Request, body []byte, metadata RequestBilling, accessToken, chatGPTAccountID, apiKeyID, proxyURL string, fingerprintContext ...CodexFingerprintContext) (*http.Response, error) {
 	compact := isCompactRequestPath(inbound.URL.Path)
-	images := normalizeImagesEndpoint(inbound.URL.Path) != ""
+	imageEndpoint := normalizeImagesEndpoint(inbound.URL.Path)
+	images := imageEndpoint != ""
+	nativeImages := images && usesNativeImages(metadata.Model)
 	var err error
 	clientSessionID := ClientCodexSessionID(inbound.Header, metadata.PromptCacheKey)
 	if compact && clientSessionID == "" {
@@ -449,7 +452,8 @@ func (g *Gateway) Forward(ctx context.Context, inbound *http.Request, body []byt
 	if err != nil {
 		return nil, err
 	}
-	if !compact {
+	// Native Images uses session headers, not Responses client_metadata.
+	if !compact && !nativeImages {
 		body, err = identity.body(body, clientSessionID, fingerprint)
 		if err != nil {
 			return nil, err
@@ -467,6 +471,8 @@ func (g *Gateway) Forward(ctx context.Context, inbound *http.Request, body []byt
 	targetURL := codexResponsesURL
 	if compact {
 		targetURL = codexCompactURL
+	} else if nativeImages {
+		targetURL = codexBaseURL + strings.TrimPrefix(imageEndpoint, "/v1")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
@@ -483,18 +489,17 @@ func (g *Gateway) Forward(ctx context.Context, inbound *http.Request, body []byt
 			req.Header.Add(key, value)
 		}
 	}
-	// The legacy responses=experimental beta is no longer accepted by the
-	// ChatGPT Codex OAuth HTTP endpoints. Preserve independent beta tokens sent
-	// by the client while removing only that legacy token.
-	stripLegacyResponsesBeta(req.Header)
-	// Every supported gateway request is normalized to a JSON body before it
-	// reaches Forward, including multipart Images edits.
+	// Only Responses supports independent beta tokens.
+	if nativeImages {
+		req.Header.Del("OpenAI-Beta")
+	} else {
+		stripLegacyResponsesBeta(req.Header)
+	}
+	// Multipart Images edits have already been normalized to JSON.
 	req.Header.Set("Content-Type", "application/json")
-	if compact {
+	if compact || (nativeImages && !metadata.Stream) {
 		req.Header.Set("Accept", "application/json")
-	} else if images {
-		req.Header.Set("Accept", "text/event-stream")
-	} else if req.Header.Get("Accept") == "" {
+	} else if images || req.Header.Get("Accept") == "" {
 		req.Header.Set("Accept", "text/event-stream")
 	}
 	applyCodexOAuthIdentity(req.Header, "")

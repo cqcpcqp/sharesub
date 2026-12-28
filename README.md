@@ -274,7 +274,7 @@ OAuth 请求会移除 ChatGPT 内部接口不支持的顶层字段并强制 `sto
 
 Codex 独立联网检索通过三个 `alpha/search` 兼容入口转发到 ChatGPT SearchClient 上游。该请求使用独立 JSON 协议，不携带 Responses 专用的 Beta 与会话头；每个成功的 2xx 搜索按一次 Web Search 计入用量与成本。
 
-Images 接口支持 `gpt-image-1`、`gpt-image-1.5`、`gpt-image-2`，生成请求使用 JSON，编辑请求支持 JSON 图片 URL 或 multipart 文件与 mask。网关把请求转换为 ChatGPT Responses 的 `image_generation` 工具调用，并将固定的图片事件转换回 OpenAI Images JSON 或 SSE 响应。
+Images 接口默认使用 `gpt-image-2`。指定 `gpt-image-2.5-flare`、`gpt-image-2.5-sunburst`、`gpt-image-2.6-flare` 或 `gpt-image-2.6-sunburst` 时，网关直接调用 Codex Images，保留指定的模型。`gpt-image-1`、`gpt-image-1.5` 和 `gpt-image-2` 继续使用 Responses 的 `image_generation` 工具。图片生成和编辑均支持 JSON 与 multipart 输入，可返回 JSON 或 SSE。详见[图片请求示例](docs/api.md#图片生成与编辑)。
 
 ## 使用 Docker 部署到服务器
 

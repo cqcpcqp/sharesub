@@ -29,6 +29,9 @@ func TestInitialPricingMigrationMatchesEmbeddedCatalog(t *testing.T) {
 	embedded := EmbeddedPricingConfig()
 	var initialModels []domain.ModelPrice
 	for _, model := range embedded.Models {
+		if strings.HasPrefix(model.Model, "gpt-image-2.5-") || strings.HasPrefix(model.Model, "gpt-image-2.6-") {
+			continue // Added by 043_gpt_image_25_26_pricing.sql.
+		}
 		if model.Model != "gpt-6.3-astra" && model.Model != "gpt-6.2-sol" && model.Model != "gpt-6.2-astra" && model.Model != "gpt-6.1-sol" && model.Model != "gpt-6-sol" && model.Model != "gpt-6-luna" {
 			initialModels = append(initialModels, model)
 		}
