@@ -427,6 +427,10 @@ func (s *Service) RecordGatewayMetric(ctx context.Context, access GatewayAccess,
 	metric.MemberID = access.Credential.Member.ID
 	metric.AccountBindingGeneration = access.Credential.AccountBindingGeneration
 	metric.Endpoint = truncateGatewayMetricText(metric.Endpoint, 160)
+	metric.RequestedImageSize = truncateGatewayMetricText(metric.RequestedImageSize, 32)
+	metric.RequestedImageQuality = truncateGatewayMetricText(metric.RequestedImageQuality, 32)
+	metric.OutputImageSize = truncateGatewayMetricText(metric.OutputImageSize, 32)
+	metric.OutputImageQuality = truncateGatewayMetricText(metric.OutputImageQuality, 32)
 	metric.ErrorCode = truncateGatewayMetricText(metric.ErrorCode, 120)
 	metric.ErrorMessage = truncateGatewayErrorMessage(metric.ErrorMessage, 2000)
 	if access.Pricing == nil {
@@ -448,7 +452,7 @@ func (s *Service) RecordGatewayMetric(ctx context.Context, access GatewayAccess,
 }
 
 func truncateGatewayMetricText(value string, limit int) string {
-	runes := []rune(strings.TrimSpace(value))
+	runes := []rune(strings.TrimSpace(strings.ReplaceAll(value, "\x00", "")))
 	if len(runes) > limit {
 		runes = runes[:limit]
 	}

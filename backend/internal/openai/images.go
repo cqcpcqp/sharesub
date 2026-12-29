@@ -3,6 +3,7 @@ package openai
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -100,7 +101,10 @@ func PrepareImagesRequest(body []byte, contentType, path string) ([]byte, Images
 	if err != nil {
 		return nil, ImagesRequest{}, RequestBilling{}, err
 	}
-	return forward, request, RequestBilling{Model: request.Model, PromptCacheKey: request.sessionSeed(), Stream: request.Stream}, nil
+	return forward, request, RequestBilling{
+		Model: request.Model, PromptCacheKey: request.sessionSeed(), Stream: request.Stream,
+		Images: true, ImageSize: request.Size, ImageQuality: request.Quality,
+	}, nil
 }
 
 func normalizeImagesEndpoint(path string) string {
@@ -276,20 +280,50 @@ func buildImagesResponsesRequest(request ImagesRequest) ([]byte, error) {
 }
 
 type imagesResult struct {
+	ID            string `json:"id"`
 	Result        string `json:"result"`
 	RevisedPrompt string `json:"revised_prompt"`
-	OutputFormat  string `json:"output_format"`
-	Size          string `json:"size"`
-	Background    string `json:"background"`
-	Quality       string `json:"quality"`
-	Model         string `json:"model"`
+	imageOutput
+}
+
+type imageOutput struct {
+	OutputFormat string `json:"output_format"`
+	Size         string `json:"size"`
+	Background   string `json:"background"`
+	Quality      string `json:"quality"`
+	Model        string `json:"model"`
+}
+
+// Only combine values reported by the upstream for the same image.
+func (o *imageOutput) mergeReportedFields(other imageOutput) {
+	o.Model = cmp.Or(o.Model, other.Model)
+	o.Size = cmp.Or(o.Size, other.Size)
+	o.Quality = cmp.Or(o.Quality, other.Quality)
+	o.Background = cmp.Or(o.Background, other.Background)
+	o.OutputFormat = cmp.Or(o.OutputFormat, other.OutputFormat)
+}
+
+func (o imageOutput) addFields(payload map[string]any) {
+	payload["model"] = o.Model
+	for k, v := range map[string]string{"size": o.Size, "quality": o.Quality, "background": o.Background, "output_format": o.OutputFormat} {
+		if v != "" {
+			payload[k] = v
+		}
+	}
+}
+
+func (o imageOutput) record(metrics *ProxyMetrics, count int) {
+	metrics.UpstreamModel = o.Model
+	metrics.ImageCount = int64(count)
+	metrics.ImageSize = o.Size
+	metrics.OutputImageSize = o.Size
+	metrics.OutputImageQuality = o.Quality
 }
 
 type imagesTerminalEvent struct {
 	Type  string         `json:"type"`
 	Error *responseError `json:"error"`
 	Item  struct {
-		ID      string `json:"id"`
 		Type    string `json:"type"`
 		Content []struct {
 			Type string `json:"type"`
@@ -300,7 +334,6 @@ type imagesTerminalEvent struct {
 	Response struct {
 		ID                string `json:"id"`
 		CreatedAt         int64  `json:"created_at"`
-		Model             string `json:"model"`
 		IncompleteDetails struct {
 			Reason string `json:"reason"`
 		} `json:"incomplete_details"`
@@ -334,6 +367,7 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 	var terminal terminalResponse
 	var completed *imagesTerminalEvent
 	var outputItemResults []imagesResult
+	itemOutputs := make(map[string]imageOutput)
 	firstByteAt := time.Time{}
 	firstTokenAt := time.Time{}
 	streamStarted := false
@@ -380,8 +414,13 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 						}
 					}
 				case "response.output_item.done":
-					if event.Item.Type == "image_generation_call" && event.Item.Result != "" {
-						outputItemResults = append(outputItemResults, event.Item.imagesResult)
+					if event.Item.Type == "image_generation_call" {
+						if event.Item.ID != "" {
+							itemOutputs[event.Item.ID] = event.Item.imageOutput
+						}
+						if event.Item.Result != "" {
+							outputItemResults = append(outputItemResults, event.Item.imagesResult)
+						}
 					} else if event.Item.Type == "message" {
 						appendImagesContentText(&refusal, event.Item.Content)
 					}
@@ -445,6 +484,7 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 	results := make([]imagesResult, 0, len(completed.Response.Output))
 	for _, output := range completed.Response.Output {
 		if output.Type == "image_generation_call" && output.Result != "" {
+			output.mergeReportedFields(itemOutputs[output.ID])
 			results = append(results, output.imagesResult)
 		}
 	}
@@ -469,10 +509,7 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 		}
 		return proxyMetrics(startedAt, firstByteAt, firstTokenAt, terminal, clientDisconnected), resultErr
 	}
-	imageSize := results[0].Size
-	if imageSize == "" {
-		imageSize = request.Size
-	}
+	var writeErr error
 	if firstTokenAt.IsZero() {
 		firstTokenAt = time.Now()
 	}
@@ -488,17 +525,6 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 			}
 			payload := imageResultPayload(result, request.ResponseFormat)
 			payload["created_at"] = completed.Response.CreatedAt
-			for key, value := range map[string]string{
-				"background": result.Background, "output_format": result.OutputFormat,
-				"quality": result.Quality, "size": result.Size, "model": result.Model,
-			} {
-				if value != "" {
-					payload[key] = value
-				}
-			}
-			if _, ok := payload["model"]; !ok {
-				payload["model"] = request.Model
-			}
 			payload["usage"] = completed.Response.ToolUsage.ImageGen
 			if err := writeImagesStreamEvent(dst, request, "completed", payload); err != nil {
 				clientDisconnected = true
@@ -507,33 +533,24 @@ func CopyImagesResponse(dst http.ResponseWriter, src *http.Response, startedAt t
 		if !clientDisconnected && flusher != nil {
 			flusher.Flush()
 		}
-		metrics := proxyMetrics(startedAt, firstByteAt, firstTokenAt, terminal, clientDisconnected)
-		metrics.ImageCount = int64(len(results))
-		metrics.ImageSize = imageSize
-		return metrics, nil
-	}
-	data := make([]map[string]any, 0, len(results))
-	for _, result := range results {
-		data = append(data, imageResultPayload(result, request.ResponseFormat))
-	}
-	response := map[string]any{"created": completed.Response.CreatedAt, "data": data, "model": request.Model}
-	first := results[0]
-	for key, value := range map[string]string{
-		"background": first.Background, "output_format": first.OutputFormat,
-		"quality": first.Quality, "size": first.Size,
-	} {
-		if value != "" {
-			response[key] = value
+	} else {
+		data := make([]map[string]any, 0, len(results))
+		for _, result := range results {
+			data = append(data, imageResultPayload(result, request.ResponseFormat))
 		}
+		response := map[string]any{"created": completed.Response.CreatedAt, "data": data, "usage": completed.Response.ToolUsage.ImageGen}
+		results[0].addFields(response)
+		copyResponseHeaders(dst.Header(), src.Header)
+		dst.Header().Set("Content-Type", "application/json")
+		dst.WriteHeader(src.StatusCode)
+		writeErr = json.NewEncoder(dst).Encode(response)
 	}
-	response["usage"] = completed.Response.ToolUsage.ImageGen
-	copyResponseHeaders(dst.Header(), src.Header)
-	dst.Header().Set("Content-Type", "application/json")
-	dst.WriteHeader(src.StatusCode)
-	writeErr := json.NewEncoder(dst).Encode(response)
-	metrics := proxyMetrics(startedAt, firstByteAt, firstTokenAt, terminal, false)
-	metrics.ImageCount = int64(len(results))
-	metrics.ImageSize = imageSize
+	metrics := proxyMetrics(startedAt, firstByteAt, firstTokenAt, terminal, clientDisconnected)
+	results[0].record(&metrics, len(results))
+	if metrics.ImageSize == "" {
+		// The Responses bridge uses the requested size for billing only.
+		metrics.ImageSize = request.Size
+	}
 	return metrics, writeErr
 }
 
@@ -599,11 +616,12 @@ func terminalFromImagesEvent(event imagesTerminalEvent) terminalResponse {
 			output = append(output, responseOutputItem{Type: item.Type, Status: "completed"})
 		}
 	}
-	return terminalResponse{Model: event.Response.Model, Usage: event.Response.ToolUsage.ImageGen, Output: output, Error: event.Response.Error}
+	return terminalResponse{Usage: event.Response.ToolUsage.ImageGen, Output: output, Error: event.Response.Error}
 }
 
 func imageResultPayload(result imagesResult, responseFormat string) map[string]any {
 	payload := make(map[string]any)
+	result.addFields(payload)
 	if strings.EqualFold(responseFormat, "url") {
 		payload["url"] = "data:" + imageMIMEType(result.OutputFormat) + ";base64," + result.Result
 	} else {

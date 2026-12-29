@@ -286,7 +286,7 @@ Responses 与图片端点的请求体上限为 256 MiB；纯文本 Alpha Search 
 
 三个非 compact Responses 路径的 `GET` 请求必须执行 WebSocket Upgrade，并在握手中使用用户 API Key。首个 `response.create` 选定 Plan 和 ChatGPT 账号后，整条连接固定该 API Key、Plan、成员、账号和账号绑定代次，并复用同一条 ChatGPT Codex 上游 WebSocket；同一连接一次只允许一个执行中的 response。仅首轮在尚未向客户端发送任何上游帧时，上游握手 `429` 或明确的 rate/usage/quota error 才允许换号，最多切换 3 次；收到任一下行帧后、客户端已发送 `response.cancel` 后以及后续 turn 均不换号、不重放。每个 turn 开始前重新校验固定绑定与账号/成员额度，并重新获取账号并发槽、计入 RPM；终止事件后立即释放槽位，轮间空闲不占账号业务并发。固定账号在后续 turn 不可用时以 WebSocket `1013` 要求客户端重连。每个终止 turn 独立记录 usage 和性能指标。账号独立代理优先于 `SHARESUB_OUTBOUND_PROXY`，代理失败不会回退直连。默认首包超时 30 秒、轮间空闲超时 5 分钟、会话上限 1 小时，并在单实例内限制每个用户 API Key 最多 64 条连接。
 
-固定分配模式分别计算成员在账号 5 小时和 7 天窗口内的估算用量：`max(账号当前已用额度 - 本次 Plan–账号绑定的当前窗口基线, 0) × 成员同期请求费用 ÷ 全部成员同期请求费用`。同期请求费用只统计当前绑定代次和对应额度窗口内的 `estimated_cost_micros`。候选成员份额为 0，或任一窗口的估算用量达到个人份额后不可用；共享模式不限制个人用量，但账号任一有效窗口达到 100% 后不可用。所有候选都不可用时返回 `429 quota_exhausted`；没有有效路由时返回 `503 no_route_available`。只有完整额度响应头会更新额度快照；额度头缺失不会篡改或拦截上游成功响应。指标记录状态码、TTFT、总耗时、终止事件中的 Input/Output/Cached/Image Token、图片数量与关联成员，不记录请求或响应内容。图片按 sub2api 默认档位计费：1K、2K、4K 每张分别为 134000、201000、268000 micro-USD，优先采用上游输出尺寸，尺寸缺失时按 2K。
+固定分配模式分别计算成员在账号 5 小时和 7 天窗口内的估算用量：`max(账号当前已用额度 - 本次 Plan–账号绑定的当前窗口基线, 0) × 成员同期请求费用 ÷ 全部成员同期请求费用`。同期请求费用只统计当前绑定代次和对应额度窗口内的 `estimated_cost_micros`。候选成员份额为 0，或任一窗口的估算用量达到个人份额后不可用；共享模式不限制个人用量，但账号任一有效窗口达到 100% 后不可用。所有候选都不可用时返回 `429 quota_exhausted`；没有有效路由时返回 `503 no_route_available`。只有完整额度响应头会更新额度快照；额度头缺失不会篡改或拦截上游成功响应。指标记录状态码、TTFT、总耗时、终止事件中的 Input/Output/Cached/Image Token、图片数量与关联成员，不记录请求或响应内容。图片按张计费，1K、2K、4K 每张默认分别为 134000、201000、268000 micro-USD。网关按第一张完成图片的上报尺寸确定本次请求的计费档位。上游未返回尺寸时，原生图片接口按 2K 计费，走 Responses 工具的图片接口沿用请求尺寸。无法识别的尺寸按 2K 计费。
 
 ### 图片生成与编辑
 
@@ -308,6 +308,8 @@ Responses 与图片端点的请求体上限为 256 MiB；纯文本 Alpha Search 
 - multipart 请求可用 `image` 或重复的 `image[]` 上传原图，`mask` 和 `markup` 使用同名文件字段。单个字段上限为 20 MiB。
 - 原生图片请求支持 `input_fidelity` 和 `markup`。GIF 可指定 `frame_count`、`frame_duration_ms`，SVG 可指定 `svg.model` 和 `svg.reasoning.effort`。
 - 默认返回 JSON，图片位于 `data[].b64_json`。`response_format: "url"` 返回内联 data URL。`stream: true` 返回 SSE，生成和编辑的完成事件分别为 `image_generation.completed` 和 `image_edit.completed`。
+- `size` 和 `quality` 表示请求的尺寸和画质。上游可能返回不同的值。网关按原样传递图片内容，不会因档位变化重试。
+- 返回的 `model`、`size`、`quality` 来自上游图片结果。上游未提供模型名时，`model` 为空字符串。未上报的尺寸和画质省略。JSON 顶层描述第一张图，各张图的参数见 `data[]`。原生图片接口优先使用每张图单独上报的值，其余字段沿用上游提供的公共值。SSE 按每张图的完成事件返回。
 
 ## 常见错误码
 

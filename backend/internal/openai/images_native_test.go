@@ -106,19 +106,65 @@ func nativeImageResponse(mediaType, body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {mediaType}}, Body: io.NopCloser(strings.NewReader(body))}
 }
 
+func TestNativeImagesReportedModel(t *testing.T) {
+	const model = "gpt-image-2-codex"
+	for _, test := range []struct {
+		name, body, want string
+	}{
+		{"response", `{"model":"gpt-image-2-codex","data":[{"b64_json":"AA=="}]}`, model},
+		{"item", `{"model":"gpt-image-2.6-sunburst","data":[{"model":"gpt-image-2-codex","b64_json":"AA=="}]}`, model},
+		{"unreported", `{"data":[{"b64_json":"AA=="}]}`, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, stream := range []bool{false, true} {
+				rec := httptest.NewRecorder()
+				req := ImagesRequest{Model: "gpt-image-2.6-sunburst", Stream: stream, Endpoint: imagesGenerationsEndpoint}
+				metrics, err := CopyImagesResponse(rec, nativeImageResponse("application/json", test.body), time.Now(), req)
+				if err != nil || metrics.UpstreamModel != test.want || !strings.Contains(rec.Body.String(), `"model":"`+test.want+`"`) {
+					t.Fatalf("stream=%v metrics=%+v err=%v body=%s", stream, metrics, err, rec.Body)
+				}
+			}
+		})
+	}
+}
+
+func TestNativeImagesPerImageMetadata(t *testing.T) {
+	const body = `{"model":"gpt-image-2.6-flare","size":"3840x2160","quality":"high","data":[
+		{"b64_json":"AA==","model":"gpt-image-2-codex","size":"1086x1448","quality":"low"},
+		{"b64_json":"AQ=="}]}`
+	rec := httptest.NewRecorder()
+	metrics, err := CopyImagesResponse(rec, nativeImageResponse("application/json", body), time.Now(), ImagesRequest{Model: "gpt-image-2.6-flare"})
+	if err != nil || metrics.ImageCount != 2 || metrics.UpstreamModel != "gpt-image-2-codex" || metrics.OutputImageSize != "1086x1448" || metrics.OutputImageQuality != "low" {
+		t.Fatalf("metrics=%+v err=%v", metrics, err)
+	}
+	var response struct {
+		imageOutput
+		Data []imageOutput `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	first := imageOutput{Model: "gpt-image-2-codex", Size: "1086x1448", Quality: "low"}
+	second := imageOutput{Model: "gpt-image-2.6-flare", Size: "3840x2160", Quality: "high"}
+	if response.imageOutput != first || len(response.Data) != 2 || response.Data[0] != first || response.Data[1] != second {
+		t.Fatalf("response: %+v", response)
+	}
+}
+
 func TestNativeImagesStream(t *testing.T) {
-	const partial = `data: {"type":"image_generation.partial_image","partial_image_index":0,"b64_json":"AA==","output_format":"gif"}` + "\n\n"
-	const completed = `data: {"type":"image_generation.completed","size":"3840x2160","output_format":"gif","b64_json":"AQ==","usage":{"input_tokens":12,"output_tokens":24}}` + "\n\n"
+	const partial = `data: {"type":"image_generation.partial_image","partial_image_index":0,"model":"preview","size":"512x512","quality":"low","b64_json":"AA==","output_format":"gif"}` + "\n\n"
+	const completed = `data: {"type":"image_generation.completed","model":"gpt-image-2-codex","quality":"high","size":"3840x2160","output_format":"gif","b64_json":"AQ==","usage":{"input_tokens":12,"output_tokens":24}}` + "\n\n"
 	request := ImagesRequest{Model: "gpt-image-2.6-flare", Stream: true, Endpoint: imagesEditsEndpoint, ResponseFormat: "url"}
 	rec := httptest.NewRecorder()
 	metrics, err := CopyImagesResponse(rec, nativeImageResponse("text/event-stream", partial+completed+completed+"data: [DONE]\n\n"), time.Now(), request)
 	got := rec.Body.String()
-	if err != nil || metrics.ImageCount != 1 || metrics.ImageSize != "3840x2160" || metrics.ImageOutputTokens != 24 || !strings.Contains(got, "event: image_edit.partial_image") || strings.Count(got, "event: image_edit.completed") != 1 || !strings.Contains(got, "data:image/gif;base64,AQ==") {
+	if err != nil || metrics.UpstreamModel != "gpt-image-2-codex" || metrics.OutputImageSize != "3840x2160" || metrics.OutputImageQuality != "high" ||
+		!strings.Contains(got, `"model":"gpt-image-2-codex"`) || metrics.ImageCount != 1 || metrics.ImageSize != "3840x2160" || metrics.ImageOutputTokens != 24 || !strings.Contains(got, "event: image_edit.partial_image") || strings.Count(got, "event: image_edit.completed") != 1 || !strings.Contains(got, "data:image/gif;base64,AQ==") {
 		t.Fatalf("metrics=%+v err=%v body=%s", metrics, err, got)
 	}
 	disconnected := &failingResponseWriter{}
 	metrics, err = CopyImagesResponse(disconnected, nativeImageResponse("text/event-stream", partial+completed), time.Now(), request)
-	if err != nil || disconnected.writes != 1 || !metrics.ClientDisconnected || metrics.ImageCount != 1 || metrics.OutputTokens != 24 {
+	if err != nil || disconnected.writes != 1 || !metrics.ClientDisconnected || metrics.UpstreamModel != "gpt-image-2-codex" || metrics.ImageCount != 1 || metrics.OutputTokens != 24 {
 		t.Fatalf("disconnect: metrics=%+v err=%v", metrics, err)
 	}
 	for _, stream := range []string{partial, completed + `data: {"type":"error","error":{"type":"server_error","code":"overloaded","message":"busy"}}` + "\n\n"} {

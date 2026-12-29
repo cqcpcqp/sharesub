@@ -99,16 +99,17 @@ type codexProbeContent struct {
 }
 
 type RequestBilling struct {
-	Model          string
-	ServiceTier    string
-	PromptCacheKey string
-	Stream         bool
+	Model                   string
+	ServiceTier             string
+	PromptCacheKey          string
+	Stream                  bool
+	Images                  bool
+	ImageSize, ImageQuality string
 }
 
 func ParseRequestBilling(body []byte) (RequestBilling, error) {
 	_, metadata, err := prepareRequest(body, false, false)
 	return metadata, err
-
 }
 
 // PrepareRequest validates and normalizes a Responses request for the
@@ -117,7 +118,6 @@ func ParseRequestBilling(body []byte) (RequestBilling, error) {
 // schema.
 func PrepareRequest(body []byte, compact bool) ([]byte, RequestBilling, error) {
 	return prepareRequest(body, compact, true)
-
 }
 
 func prepareRequest(body []byte, compact, normalize bool) ([]byte, RequestBilling, error) {

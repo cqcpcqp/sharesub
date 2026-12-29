@@ -65,6 +65,7 @@ func TestNativeImagesGateway(t *testing.T) {
 					t.Fatal(err)
 				}
 				if payload["model"] != test.model || payload["prompt"] != "draw" || payload["complexity"] != "high" ||
+					payload["size"] != "2448x3264" || payload["quality"] != "high" ||
 					payload["images"] == nil || payload["n"] != float64(2) || (payload["stream"] == true) != test.stream {
 					t.Fatalf("upstream body: %+v", payload)
 				}
@@ -78,7 +79,7 @@ func TestNativeImagesGateway(t *testing.T) {
 				headers.Set("X-Codex-Primary-Used-Percent", "25")
 				headers.Set("X-Codex-Primary-Reset-After-Seconds", "600")
 				headers.Set("X-Codex-Primary-Window-Minutes", "300")
-				body := `{"created":1710000000,"output_format":"webp","size":"1024x1024","data":[{"b64_json":"AA=="},{"b64_json":"AQ=="}],"usage":{
+				body := `{"created":1710000000,"output_format":"webp","size":"1086x1448","quality":"low","data":[{"model":"gpt-image-2-codex","b64_json":"AA=="},{"model":"gpt-image-2-codex","b64_json":"AQ=="}],"usage":{
   "input_tokens":100,"input_tokens_details":{"image_tokens":80,"cached_tokens":10},"output_tokens":40,"total_tokens":140}}`
 				if test.status == 404 {
 					body = `{"error":{"code":"model_not_found","message":"unknown image model"}}`
@@ -89,7 +90,7 @@ func TestNativeImagesGateway(t *testing.T) {
 			server := New(service, openai.NewGateway(client), slog.New(slog.NewTextHandler(io.Discard, nil)))
 			body, _ := json.Marshal(map[string]any{
 				"model": test.model, "prompt": "draw", "complexity": "high", "image": "https://example.org/ref.png",
-				"n": 2, "stream": test.stream, "response_format": "url", "tools": []any{}, "reasoning": true,
+				"size": "2448x3264", "quality": "high", "n": 2, "stream": test.stream, "response_format": "url", "tools": []any{}, "reasoning": true,
 			})
 			req := httptest.NewRequest(http.MethodPost, test.path, strings.NewReader(string(body)))
 			req.Header.Set("Authorization", "Bearer sk-sharesub-test")
@@ -101,14 +102,21 @@ func TestNativeImagesGateway(t *testing.T) {
 			if calls != 1 || rec.Code != test.status {
 				t.Fatalf("calls=%d status=%d body=%s", calls, rec.Code, got)
 			}
+			metric := store.metric
+			if metric.RequestedModel != test.model || metric.BillingModel != test.model || metric.RequestedImageSize != "2448x3264" || metric.RequestedImageQuality != "high" {
+				t.Fatalf("request metrics: %+v", metric)
+			}
 			if test.status == 404 {
-				if !strings.Contains(got, "model_not_found") || store.metric.ImageCount != 0 {
+				if !strings.Contains(got, "model_not_found") || metric.ImageCount != 0 || metric.UpstreamModel != "" || metric.OutputImageSize != "" || metric.OutputImageQuality != "" {
 					t.Fatalf("unexpected failure %s", got)
 				}
 				return
 			}
 			if !strings.Contains(got, "data:image/webp;base64,AQ==") || strings.Count(got, `"usage"`) != 1 || !strings.Contains(got, `"total_tokens":140`) {
 				t.Fatalf("body: %s", got)
+			}
+			if !strings.Contains(got, `"model":"gpt-image-2-codex"`) || strings.Contains(got, test.model) || !strings.Contains(got, `"size":"1086x1448"`) || !strings.Contains(got, `"quality":"low"`) {
+				t.Fatalf("output metadata: %s", got)
 			}
 			if test.stream {
 				event := "image_generation.completed"
@@ -123,12 +131,11 @@ func TestNativeImagesGateway(t *testing.T) {
 						t.Fatalf("broken SSE event %q", line)
 					}
 				}
-			} else if !json.Valid(rec.Body.Bytes()) || !strings.Contains(got, `"model":"`+test.model+`"`) {
+			} else if !json.Valid(rec.Body.Bytes()) {
 				t.Fatal(got)
 			}
-			metric := store.metric
-			if metric.UpstreamModel != test.model || metric.BillingModel != test.model || metric.ImageCount != 2 ||
-				metric.ImageSize != "1024x1024" || metric.AccountCostMicros != 268_000 || metric.TokenUsage.ImageInputTokens != 80 ||
+			if metric.UpstreamModel != "gpt-image-2-codex" || metric.OutputImageSize != "1086x1448" || metric.OutputImageQuality != "low" ||
+				metric.ImageCount != 2 || metric.ImageSize != "1086x1448" || metric.AccountCostMicros != 402_000 || metric.TokenUsage.ImageInputTokens != 80 ||
 				metric.TokenUsage.ImageOutputTokens != 40 || metric.TokenUsage.CachedTokens != 10 || strings.Join(store.calls, ",") != "metric,quota" {
 				t.Fatalf("metric=%+v calls=%v", metric, store.calls)
 			}

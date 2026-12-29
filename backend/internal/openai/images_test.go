@@ -104,7 +104,8 @@ func TestCopyImagesResponseAsJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if metrics.ImageCount != 1 || metrics.InputTokens != 46 || metrics.OutputTokens != 2459 || metrics.ImageOutputTokens != 2459 {
+	if metrics.UpstreamModel != "" || metrics.OutputImageSize != "1024x1024" || metrics.OutputImageQuality != "high" ||
+		metrics.ImageCount != 1 || metrics.InputTokens != 46 || metrics.OutputTokens != 2459 || metrics.ImageOutputTokens != 2459 {
 		t.Fatalf("metrics = %+v", metrics)
 	}
 	var response struct {
@@ -119,13 +120,13 @@ func TestCopyImagesResponseAsJSON(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Created != 1710000000 || response.Model != "gpt-image-2" || response.Size != "1024x1024" || len(response.Data) != 1 || response.Data[0].B64JSON != "aW1hZ2U=" || response.Data[0].RevisedPrompt != "a cat" {
+	if response.Created != 1710000000 || response.Model != "" || !strings.Contains(recorder.Body.String(), `"model":""`) || response.Size != "1024x1024" || len(response.Data) != 1 || response.Data[0].B64JSON != "aW1hZ2U=" || response.Data[0].RevisedPrompt != "a cat" {
 		t.Fatalf("response = %+v", response)
 	}
 }
 
 func TestCopyImagesResponseUsesOutputItemDoneResult(t *testing.T) {
-	body := `data: {"type":"response.output_item.done","item":{"id":"ig_1","type":"image_generation_call","result":"aW1hZ2U=","revised_prompt":"a cat","output_format":"png","size":"1024x1024","background":"opaque","quality":"high","model":"gpt-image-2"}}` + "\n\n" +
+	body := `data: {"type":"response.output_item.done","item":{"id":"ig_1","type":"image_generation_call","result":"aW1hZ2U=","revised_prompt":"a cat","output_format":"png","size":"1024x1024","background":"opaque","quality":"high","model":"gpt-image-2-codex"}}` + "\n\n" +
 		`data: {"type":"response.completed","response":{"created_at":1710000000,"model":"gpt-5.4-mini","tool_usage":{"image_gen":{"input_tokens":46,"output_tokens":2459,"output_tokens_details":{"image_tokens":2459}}},"output":[{"type":"image_generation_call"}]}}` + "\n\n"
 	source := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
 	recorder := httptest.NewRecorder()
@@ -133,7 +134,7 @@ func TestCopyImagesResponseUsesOutputItemDoneResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if metrics.ImageCount != 1 || metrics.ImageSize != "1024x1024" {
+	if metrics.UpstreamModel != "gpt-image-2-codex" || metrics.ImageCount != 1 || metrics.ImageSize != "1024x1024" {
 		t.Fatalf("metrics = %+v", metrics)
 	}
 	var response struct {
@@ -148,8 +149,25 @@ func TestCopyImagesResponseUsesOutputItemDoneResult(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Created != 1710000000 || response.Model != "gpt-image-2" || response.Size != "1024x1024" || len(response.Data) != 1 || response.Data[0].B64JSON != "aW1hZ2U=" || response.Data[0].RevisedPrompt != "a cat" {
+	if response.Created != 1710000000 || response.Model != "gpt-image-2-codex" || response.Size != "1024x1024" || len(response.Data) != 1 || response.Data[0].B64JSON != "aW1hZ2U=" || response.Data[0].RevisedPrompt != "a cat" {
 		t.Fatalf("response = %+v", response)
+	}
+}
+
+func TestImagesCompletedMatchesReportedMetadataByItemID(t *testing.T) {
+	body := `data: {"type":"response.output_item.done","item":{"id":"ig_1","type":"image_generation_call","model":"gpt-image-2-codex","quality":"low","size":"1024x1024"}}
+
+data: {"type":"response.completed","response":{"model":"gpt-5.6-luna","output":[{"id":"ig_1","type":"image_generation_call","quality":"high","result":"AA=="},{"id":"ig_2","type":"image_generation_call","result":"AQ=="}]}}
+
+`
+	rec := httptest.NewRecorder()
+	metrics, err := CopyImagesResponse(rec, nativeImageResponse("text/event-stream", body), time.Now(), ImagesRequest{Model: "gpt-image-2", Stream: true})
+	if err != nil || metrics.ImageCount != 2 || metrics.UpstreamModel != "gpt-image-2-codex" || metrics.OutputImageQuality != "high" || metrics.OutputImageSize != "1024x1024" {
+		t.Fatalf("metrics=%+v err=%v", metrics, err)
+	}
+	got := rec.Body.String()
+	if strings.Count(got, `"model":"gpt-image-2-codex"`) != 1 || strings.Count(got, `"model":""`) != 1 || strings.Contains(got, "gpt-5.6-luna") {
+		t.Fatal(got)
 	}
 }
 
@@ -159,13 +177,16 @@ func TestCopyImagesResponseStreamsImageEvents(t *testing.T) {
 		"data: {\"type\":\"response.completed\",\"response\":{\"created_at\":1710000000,\"model\":\"gpt-5.4-mini\",\"usage\":{\"input_tokens\":1,\"output_tokens\":2},\"tool_usage\":{\"image_gen\":{\"input_tokens\":3,\"output_tokens\":4,\"images\":1}},\"output\":[{\"type\":\"image_generation_call\",\"result\":\"ZmluYWw=\",\"output_format\":\"png\"}]}}\n\n"
 	source := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(body))}
 	recorder := httptest.NewRecorder()
-	_, err := CopyImagesResponse(recorder, source, time.Now(), ImagesRequest{Endpoint: imagesGenerationsEndpoint, Model: "gpt-image-2", Stream: true})
+	metrics, err := CopyImagesResponse(recorder, source, time.Now(), ImagesRequest{Endpoint: imagesGenerationsEndpoint, Model: "gpt-image-2", Stream: true, Size: "3840x2160", Quality: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := recorder.Body.String()
-	if !strings.Contains(got, "event: image_generation.partial_image") || !strings.Contains(got, `"partial_image_index":0`) || !strings.Contains(got, "event: image_generation.completed") || !strings.Contains(got, `"b64_json":"ZmluYWw="`) || !strings.Contains(got, `"model":"gpt-image-2"`) {
+	if !strings.Contains(got, "event: image_generation.partial_image") || !strings.Contains(got, `"partial_image_index":0`) || !strings.Contains(got, "event: image_generation.completed") || !strings.Contains(got, `"b64_json":"ZmluYWw="`) || !strings.Contains(got, `"model":""`) {
 		t.Fatalf("stream = %s", got)
+	}
+	if metrics.UpstreamModel != "" || metrics.OutputImageSize != "" || metrics.OutputImageQuality != "" || metrics.ImageSize != "3840x2160" {
+		t.Fatalf("unreported output must stay separate from billing: %+v", metrics)
 	}
 }
 

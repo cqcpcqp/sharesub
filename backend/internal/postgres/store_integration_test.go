@@ -799,6 +799,7 @@ func TestMigrationAndPublicPlanWorkflow(t *testing.T) {
 	if err := store.RecordGatewayMetric(ctx, domain.GatewayMetric{
 		RequestID: "applicant-request", APIKeyID: "legacy-key", PlanID: "plan", AccountID: "account", MemberID: "applicant-member",
 		Model: "gpt-5.6-sol", RequestedModel: "gpt-5.6-sol", UpstreamModel: "gpt-5.6-sol", BillingModel: "gpt-5.6-sol", AccountCostMicros: 125,
+		RequestedImageSize: "2448x3264", RequestedImageQuality: "high", OutputImageSize: "1086x1448", OutputImageQuality: "low",
 		StatusCode: http.StatusOK, TTFT: 120 * time.Millisecond, Duration: 850 * time.Millisecond,
 		TokenUsage: domain.TokenUsage{InputTokens: 1200, OutputTokens: 300, CachedTokens: 400, CacheCreationTokens: 50, ImageInputTokens: 20, ImageOutputTokens: 30, ImageCount: 1}, ImageCount: 1, WebSearchCalls: 2, CreatedAt: now,
 	}); err != nil {
@@ -814,6 +815,15 @@ func TestMigrationAndPublicPlanWorkflow(t *testing.T) {
 	var idempotentMetricCount int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM gateway_request_metrics WHERE request_id='applicant-request' AND api_key_id='legacy-key' AND account_id='account'`).Scan(&idempotentMetricCount); err != nil || idempotentMetricCount != 1 {
 		t.Fatalf("idempotent metric count = %d, error = %v", idempotentMetricCount, err)
+	}
+	var requestedSize, requestedQuality, outputSize, outputQuality string
+	if err := pool.QueryRow(ctx, `SELECT requested_image_size, requested_image_quality, output_image_size, output_image_quality
+		FROM gateway_request_metrics WHERE request_id='applicant-request' AND api_key_id='legacy-key' AND account_id='account'`).
+		Scan(&requestedSize, &requestedQuality, &outputSize, &outputQuality); err != nil {
+		t.Fatal(err)
+	}
+	if requestedSize != "2448x3264" || requestedQuality != "high" || outputSize != "1086x1448" || outputQuality != "low" {
+		t.Fatalf("image metrics: requested %q %q, output %q %q", requestedSize, requestedQuality, outputSize, outputQuality)
 	}
 	if err := store.RecordGatewayMetric(ctx, domain.GatewayMetric{
 		RequestID: "owner-request", APIKeyID: "legacy-key", PlanID: "plan", AccountID: "account", MemberID: "owner-member",

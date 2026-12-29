@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -420,9 +421,7 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 				s.recordGatewayMetric(r.Context(), access, gatewayErrorMetric(gatewayRequestID, r.URL.Path, imageRequest.Model, billingMetadata, clientClosedRequestStatus, domain.GatewayErrorSourceRequest, "client_disconnected", "client disconnected before response completed", time.Since(attemptStartedAt)), attemptStartedAt)
 				return
 			}
-			metric := gatewayErrorMetric(gatewayRequestID, r.URL.Path, imageRequest.Model, billingMetadata, http.StatusBadGateway, domain.GatewayErrorSourceUpstream, "upstream_unavailable", forwardErr.Error(), time.Since(attemptStartedAt))
-			metric.UpstreamModel = imageRequest.Model
-			s.recordGatewayMetric(r.Context(), access, metric, attemptStartedAt)
+			s.recordGatewayMetric(r.Context(), access, gatewayErrorMetric(gatewayRequestID, r.URL.Path, imageRequest.Model, billingMetadata, http.StatusBadGateway, domain.GatewayErrorSourceUpstream, "upstream_unavailable", forwardErr.Error(), time.Since(attemptStartedAt)), attemptStartedAt)
 			if switches < maxUpstreamAccountSwitches {
 				excludedAccountIDs = append(excludedAccountIDs, access.Credential.Account.ID)
 				releaseGatewayAccess(&access)
@@ -448,7 +447,6 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 		quotaObservedAt := time.Now()
 		if shouldSwitchUpstreamAccount(upstream.StatusCode) || upstream.StatusCode == http.StatusBadRequest {
 			metrics, rejectedBody, drainErr := openai.DrainResponse(upstream, attemptStartedAt)
-			metrics.UpstreamModel = imageRequest.Model
 			_ = upstream.Body.Close()
 			cancelAttempt()
 			if drainErr != nil {
@@ -499,7 +497,6 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 		metrics, copyErr := openai.CopyImagesResponse(w, upstream, attemptStartedAt, imageRequest)
 		_ = upstream.Body.Close()
 		cancelAttempt()
-		metrics.UpstreamModel = imageRequest.Model
 		metricStatus := gatewayMetricStatus(upstream.StatusCode, metrics, copyErr)
 		var failoverErr *openai.StreamFailoverError
 		metric := gatewayMetric(requestID, imageRequest.Model, r.URL.Path, billingMetadata, metricStatus, metrics)
@@ -601,22 +598,25 @@ func gatewayRequestID(r *http.Request) string {
 }
 
 func gatewayMetric(requestID, requestedModel, endpoint string, metadata openai.RequestBilling, status int, metrics openai.ProxyMetrics) domain.GatewayMetric {
-	upstreamModel := metrics.UpstreamModel
-	if upstreamModel == "" {
-		upstreamModel = metadata.Model
+	upstreamModel, billingModel := metrics.UpstreamModel, metadata.Model
+	if !metadata.Images {
+		upstreamModel = cmp.Or(upstreamModel, metadata.Model)
+		billingModel = upstreamModel
 	}
 	errorSource := ""
 	if status < http.StatusOK || status >= http.StatusMultipleChoices || metrics.ErrorCode != "" || metrics.ErrorMessage != "" {
 		errorSource = domain.GatewayErrorSourceUpstream
 	}
 	return domain.GatewayMetric{
-		RequestID: requestID, Model: metadata.Model, RequestedModel: requestedModel, UpstreamModel: upstreamModel, BillingModel: upstreamModel,
+		RequestID: requestID, Model: metadata.Model, RequestedModel: requestedModel, UpstreamModel: upstreamModel, BillingModel: billingModel,
 		ServiceTier: metadata.ServiceTier, Endpoint: endpoint, IsStream: metadata.Stream, StatusCode: status,
 		ErrorSource: errorSource, ErrorCode: metrics.ErrorCode, ErrorMessage: metrics.ErrorMessage,
 		TTFT: metrics.TTFT, Duration: metrics.Duration,
 		TokenUsage: gatewayTokenUsage(metrics),
 		ImageCount: metrics.ImageCount, WebSearchCalls: metrics.WebSearchCalls,
-		ImageSize: metrics.ImageSize,
+		ImageSize:          metrics.ImageSize,
+		RequestedImageSize: metadata.ImageSize, RequestedImageQuality: metadata.ImageQuality,
+		OutputImageSize: metrics.OutputImageSize, OutputImageQuality: metrics.OutputImageQuality,
 	}
 }
 

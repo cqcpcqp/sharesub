@@ -25,7 +25,9 @@ type ProxyMetrics struct {
 	ImageInputTokens    int64
 	ImageOutputTokens   int64
 	ImageCount          int64
-	ImageSize           string
+	ImageSize           string // Billing size
+	OutputImageSize     string
+	OutputImageQuality  string
 	WebSearchCalls      int64
 	UpstreamModel       string
 	ClientDisconnected  bool

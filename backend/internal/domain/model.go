@@ -551,6 +551,10 @@ type GatewayMetric struct {
 	TokenUsage               TokenUsage
 	ImageCount               int64
 	ImageSize                string
+	RequestedImageSize       string
+	RequestedImageQuality    string
+	OutputImageSize          string
+	OutputImageQuality       string
 	WebSearchCalls           int64
 	CostBreakdown            CostBreakdown
 	BillingSegments          []GatewayBillingSegment

@@ -59,26 +59,17 @@ func buildNativeImagesRequest(request ImagesRequest) ([]byte, error) {
 }
 
 type nativeImageData struct {
+	imageOutput
 	B64JSON       string `json:"b64_json"`
 	RevisedPrompt string `json:"revised_prompt"`
 }
 
 type nativeImageDetails struct {
-	Size         string          `json:"size"`
-	Quality      string          `json:"quality"`
-	Background   string          `json:"background"`
-	OutputFormat string          `json:"output_format"`
-	Usage        json.RawMessage `json:"usage"`
-	Error        *responseError  `json:"error"`
+	Usage json.RawMessage `json:"usage"`
+	Error *responseError  `json:"error"`
 }
 
-func (d nativeImageDetails) addFields(payload map[string]any, model string) {
-	payload["model"] = model
-	for k, v := range map[string]string{"size": d.Size, "quality": d.Quality, "background": d.Background, "output_format": d.OutputFormat} {
-		if v != "" {
-			payload[k] = v
-		}
-	}
+func (d nativeImageDetails) addUsage(payload map[string]any) {
 	if len(d.Usage) > 0 {
 		payload["usage"] = d.Usage
 	}
@@ -98,8 +89,8 @@ func (d nativeImageDetails) readUsage(terminal *terminalResponse) error {
 	return nil
 }
 
-func (d nativeImageData) payload(format, responseFormat string) map[string]any {
-	return imageResultPayload(imagesResult{Result: d.B64JSON, RevisedPrompt: d.RevisedPrompt, OutputFormat: format}, responseFormat)
+func (d nativeImageData) payload(responseFormat string) map[string]any {
+	return imageResultPayload(imagesResult{Result: d.B64JSON, RevisedPrompt: d.RevisedPrompt, imageOutput: d.imageOutput}, responseFormat)
 }
 
 // Codex Images has two wire formats. A streaming client can also receive
@@ -111,10 +102,11 @@ func copyNativeImagesResponse(dst http.ResponseWriter, src *http.Response, start
 	}
 	var result struct {
 		nativeImageDetails
+		imageOutput
 		Created int64             `json:"created"`
 		Data    []nativeImageData `json:"data"`
 	}
-	terminal := terminalResponse{Model: request.Model}
+	var terminal terminalResponse
 	body, err := io.ReadAll(io.LimitReader(src.Body, maxBufferedResponseBytes+1))
 	now := time.Now()
 	switch {
@@ -127,7 +119,9 @@ func copyNativeImagesResponse(dst http.ResponseWriter, src *http.Response, start
 	case len(result.Data) == 0:
 		terminal.Error = &responseError{Code: "no_image_output", Message: "Upstream completed without image output"}
 	default:
-		for _, item := range result.Data {
+		for i := range result.Data {
+			item := &result.Data[i]
+			item.mergeReportedFields(result.imageOutput)
 			if strings.TrimSpace(item.B64JSON) == "" {
 				terminal.Error = &responseError{Code: "no_image_output", Message: "Upstream returned an empty image"}
 				break
@@ -142,11 +136,10 @@ func copyNativeImagesResponse(dst http.ResponseWriter, src *http.Response, start
 		dst.Header().Set("Content-Type", "text/event-stream")
 		dst.WriteHeader(src.StatusCode)
 		for index, item := range result.Data {
-			payload := item.payload(result.OutputFormat, request.ResponseFormat)
-			result.addFields(payload, request.Model)
+			payload := item.payload(request.ResponseFormat)
 			payload["created_at"] = result.Created
-			if index < len(result.Data)-1 {
-				delete(payload, "usage")
+			if index == len(result.Data)-1 {
+				result.addUsage(payload)
 			}
 			if err = writeImagesStreamEvent(dst, request, "completed", payload); err != nil {
 				break
@@ -158,17 +151,17 @@ func copyNativeImagesResponse(dst http.ResponseWriter, src *http.Response, start
 	} else {
 		data := make([]map[string]any, 0, len(result.Data))
 		for _, item := range result.Data {
-			data = append(data, item.payload(result.OutputFormat, request.ResponseFormat))
+			data = append(data, item.payload(request.ResponseFormat))
 		}
 		response := map[string]any{"created": result.Created, "data": data}
-		result.addFields(response, request.Model)
+		result.Data[0].addFields(response)
+		result.addUsage(response)
 		dst.Header().Set("Content-Type", "application/json")
 		dst.WriteHeader(src.StatusCode)
 		err = json.NewEncoder(dst).Encode(response)
 	}
 	metrics := proxyMetrics(startedAt, now, now, terminal, err != nil)
-	metrics.ImageCount = int64(len(result.Data))
-	metrics.ImageSize = result.Size
+	result.Data[0].record(&metrics, len(result.Data))
 	return metrics, nil
 }
 
@@ -182,9 +175,9 @@ type nativeImageEvent struct {
 
 func copyNativeImagesStream(dst http.ResponseWriter, src *http.Response, startedAt time.Time, request ImagesRequest) (ProxyMetrics, error) {
 	reader := bufio.NewReader(src.Body)
-	terminal := terminalResponse{Model: request.Model}
+	var terminal terminalResponse
 	var firstByte, firstOutput time.Time
-	var size string
+	var first imageOutput
 	disconnected := false
 	// Completed events can repeat. Track fingerprints, not the image bodies.
 	completed := make(map[[sha256.Size]byte]bool)
@@ -229,7 +222,7 @@ func copyNativeImagesStream(dst http.ResponseWriter, src *http.Response, started
 				}
 				completed[id] = true
 				if len(completed) == 1 {
-					size = event.Size
+					first = event.imageOutput
 				}
 			}
 			if firstOutput.IsZero() {
@@ -239,8 +232,8 @@ func copyNativeImagesStream(dst http.ResponseWriter, src *http.Response, started
 				dst.WriteHeader(src.StatusCode)
 			}
 			if !disconnected {
-				out := event.payload(event.OutputFormat, request.ResponseFormat)
-				event.addFields(out, request.Model)
+				out := event.payload(request.ResponseFormat)
+				event.addUsage(out)
 				out["created_at"] = event.CreatedAt
 				if suffix == "partial_image" {
 					out["partial_image_index"] = event.PartialImageIndex
@@ -269,7 +262,6 @@ func copyNativeImagesStream(dst http.ResponseWriter, src *http.Response, started
 		_ = writeImagesStreamError(dst, terminal.Error)
 	}
 	metrics := proxyMetrics(startedAt, firstByte, firstOutput, terminal, disconnected)
-	metrics.ImageCount = int64(len(completed))
-	metrics.ImageSize = size
+	first.record(&metrics, len(completed))
 	return metrics, nil
 }
