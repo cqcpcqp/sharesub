@@ -904,6 +904,19 @@ func TestCreatePlanReturnsStoredDetail(t *testing.T) {
 	}
 }
 
+func TestCreatePlanRespectsLifecycleControl(t *testing.T) {
+	store := &createPlanStore{}
+	service := &Service{store: store, now: time.Now}
+	service.SetPlanCreationEnabled(false)
+
+	if _, err := service.CreatePlan(context.Background(), "owner-id", "", "收尾后不应创建", domain.AllocationShared, 0); err != domain.ErrPlanCreationClosed {
+		t.Fatalf("CreatePlan() error = %v, want plan creation closed", err)
+	}
+	if store.created || store.accountLookups != 0 {
+		t.Fatalf("closed Plan creation touched the store: created=%v lookups=%d", store.created, store.accountLookups)
+	}
+}
+
 func TestCreateSharedPlanUsesZeroMemberShare(t *testing.T) {
 	store := &createPlanStore{
 		account: domain.Account{ID: "account-id", OwnerUserID: "owner-id", Status: domain.StatusActive},

@@ -88,6 +88,8 @@ func writeError(w http.ResponseWriter, err error) {
 		writeErrorStatus(w, 409, "membership_order_pending", err.Error())
 	case errors.Is(err, domain.ErrPaymentUnavailable):
 		writeErrorStatus(w, 503, "payment_unavailable", err.Error())
+	case errors.Is(err, domain.ErrPlanCreationClosed):
+		writeErrorStatus(w, http.StatusConflict, "plan_creation_closed", err.Error())
 	case errors.Is(err, domain.ErrUnauthorized):
 		writeErrorStatus(w, 401, "unauthorized", err.Error())
 	case errors.Is(err, domain.ErrForbidden):

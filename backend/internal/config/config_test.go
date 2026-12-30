@@ -25,7 +25,7 @@ func TestLoadResourceDefaults(t *testing.T) {
 		config.AuditEventRetention != 365*24*time.Hour ||
 		!config.TokenRefreshEnabled || config.TokenRefreshInterval != 5*time.Minute ||
 		config.TokenRefreshBeforeExpiry != 30*time.Minute || config.TokenRefreshBatchSize != 200 ||
-		config.TokenRefreshConcurrency != 4 || config.TokenRefreshMaxRetries != 3 {
+		config.TokenRefreshConcurrency != 4 || config.TokenRefreshMaxRetries != 3 || config.PlanCreationEnabled {
 		t.Fatalf("resource defaults = %+v", config)
 	}
 	if config.GatewayMaxRequestsPerMinutePerAPIKey != 300 || config.GatewayFirstOutputTimeout != 2*time.Minute {
@@ -106,6 +106,7 @@ func TestLoadRejectsInvalidResourceLimits(t *testing.T) {
 		"SHARESUB_TOKEN_REFRESH_INTERVAL":                      "never",
 		"SHARESUB_TOKEN_REFRESH_CONCURRENCY":                   "0",
 		"SHARESUB_TOKEN_REFRESH_ENABLED":                       "sometimes",
+		"SHARESUB_PLAN_CREATION_ENABLED":                       "sometimes",
 		"SHARESUB_RESPONSES_WS_FIRST_MESSAGE_TIMEOUT":          "never",
 		"SHARESUB_RESPONSES_WS_INTER_TURN_IDLE_TIMEOUT":        "0s",
 		"SHARESUB_RESPONSES_WS_MAX_SESSION_DURATION":           "-1m",
@@ -126,6 +127,18 @@ func TestLoadRejectsInvalidResourceLimits(t *testing.T) {
 				t.Fatalf("Load() error = %v", err)
 			}
 		})
+	}
+}
+
+func TestLoadLifecycleControls(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("SHARESUB_PLAN_CREATION_ENABLED", "true")
+	config, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !config.PlanCreationEnabled {
+		t.Fatalf("lifecycle controls = %+v", config)
 	}
 }
 

@@ -27,6 +27,7 @@ type Config struct {
 	AuditEventRetention                  time.Duration
 	ReadNotificationRetention            time.Duration
 	TerminalRecordRetention              time.Duration
+	PlanCreationEnabled                  bool
 	TokenRefreshEnabled                  bool
 	TokenRefreshInterval                 time.Duration
 	TokenRefreshBeforeExpiry             time.Duration
@@ -106,6 +107,10 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	tokenRefreshEnabled, err := boolEnv("SHARESUB_TOKEN_REFRESH_ENABLED", true)
+	if err != nil {
+		return Config{}, err
+	}
+	planCreationEnabled, err := boolEnv("SHARESUB_PLAN_CREATION_ENABLED", false)
 	if err != nil {
 		return Config{}, err
 	}
@@ -224,6 +229,7 @@ func Load() (Config, error) {
 		AuditEventRetention:                  auditEventRetention,
 		ReadNotificationRetention:            readNotificationRetention,
 		TerminalRecordRetention:              terminalRecordRetention,
+		PlanCreationEnabled:                  planCreationEnabled,
 		TokenRefreshEnabled:                  tokenRefreshEnabled,
 		TokenRefreshInterval:                 tokenRefreshInterval,
 		TokenRefreshBeforeExpiry:             tokenRefreshBeforeExpiry,

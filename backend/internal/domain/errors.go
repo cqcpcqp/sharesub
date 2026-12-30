@@ -12,6 +12,7 @@ var (
 	ErrMembershipProduct         = errors.New("当前会员状态不允许购买此商品；有效 SVIP 不支持降级，VIP 请使用补差升级")
 	ErrPendingMembershipOrder    = errors.New("已有其他商品的待付款订单，请先核实或取消该订单")
 	ErrPaymentUnavailable        = errors.New("支付暂不可用，请联系管理员")
+	ErrPlanCreationClosed        = errors.New("平台已停止创建新的 Plan")
 	ErrNotFound                  = errors.New("resource not found")
 	ErrUnauthorized              = errors.New("authentication required")
 	ErrForbidden                 = errors.New("operation forbidden")

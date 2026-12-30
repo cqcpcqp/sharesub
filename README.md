@@ -155,6 +155,7 @@ openssl rand -base64 32
 | `SHARESUB_READ_NOTIFICATION_RETENTION` | 已读通知保留期；未读通知不自动删除 | `2160h`（90 天） |
 | `SHARESUB_TERMINAL_RECORD_RETENTION` | 已结束邀请、申请及撤销 Key 保留期 | `2160h`（90 天） |
 | `SHARESUB_TOKEN_REFRESH_ENABLED` | 是否启用 OpenAI OAuth Token 后台自动刷新 | `true` |
+| `SHARESUB_PLAN_CREATION_ENABLED` | 是否允许用户创建新的 Plan；关闭后保留已有 Plan 的管理和调用 | `false` |
 | `SHARESUB_TOKEN_REFRESH_INTERVAL` | 后台扫描即将到期 Token 的周期 | `5m` |
 | `SHARESUB_TOKEN_REFRESH_BEFORE_EXPIRY` | 提前多久刷新 access token | `30m` |
 | `SHARESUB_TOKEN_REFRESH_BATCH_SIZE` | 每轮最多扫描的账号数 | `200` |

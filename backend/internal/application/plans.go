@@ -11,6 +11,9 @@ import (
 )
 
 func (s *Service) CreatePlan(ctx context.Context, userID, accountID, name, allocationMode string, ownerShareBPS int) (domain.PlanDetail, error) {
+	if !s.planCreationAllowed() {
+		return domain.PlanDetail{}, domain.ErrPlanCreationClosed
+	}
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 100 || !validAllocationMode(allocationMode) {
 		return domain.PlanDetail{}, domain.ErrInvalidInput

@@ -36,6 +36,7 @@ type Service struct {
 	emailSender          EmailVerificationSender
 	emailVerificationTTL time.Duration
 	emailResendCooldown  time.Duration
+	planCreationEnabled  *bool
 }
 
 type RuntimeStatusProvider interface {
@@ -98,6 +99,14 @@ func NewServiceWithEmailVerification(store Store, securityManager *security.Mana
 
 func (s *Service) SetRuntimeStatusProvider(provider RuntimeStatusProvider) {
 	s.runtimeStatus = provider
+}
+
+func (s *Service) SetPlanCreationEnabled(enabled bool) {
+	s.planCreationEnabled = &enabled
+}
+
+func (s *Service) planCreationAllowed() bool {
+	return s.planCreationEnabled == nil || *s.planCreationEnabled
 }
 
 func (s *Service) decorateUser(user domain.User) domain.User {

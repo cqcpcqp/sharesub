@@ -15,7 +15,7 @@ func TestMembershipErrorResponses(t *testing.T) {
 		err    error
 		status int
 		code   string
-	}{{domain.ErrMembershipRequired, 402, "membership_required"}, {domain.ErrSVIPRequired, 403, "svip_required"}, {domain.ErrOwnerLimit, 409, "owner_limit_reached"}, {domain.ErrMembershipProduct, 409, "membership_product_conflict"}, {domain.ErrPendingMembershipOrder, 409, "membership_order_pending"}} {
+	}{{domain.ErrMembershipRequired, 402, "membership_required"}, {domain.ErrSVIPRequired, 403, "svip_required"}, {domain.ErrOwnerLimit, 409, "owner_limit_reached"}, {domain.ErrMembershipProduct, 409, "membership_product_conflict"}, {domain.ErrPendingMembershipOrder, 409, "membership_order_pending"}, {domain.ErrPlanCreationClosed, 409, "plan_creation_closed"}} {
 		response := httptest.NewRecorder()
 		writeError(response, test.err)
 		if response.Code != test.status || !strings.Contains(response.Body.String(), test.code) {
